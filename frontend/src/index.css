@@ -1,0 +1,42 @@
+@import "tailwindcss";
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    background: #0f0f0f;
+    color: #ffffff;
+    font-family: Arial, sans-serif;
+}
+
+button {
+    cursor: pointer;
+}
+
+::-webkit-scrollbar {
+    width: 6px;
+}
+
+::-webkit-scrollbar-thumb {
+    background: #404040;
+    border-radius: 10px;
+}
+html,
+body,
+#root {
+    width: 100%;
+    min-height: 100%;
+}
+
+iframe {
+    display: block;
+    max-width: 100%;
+}
+
+button,
+a,
+input {
+    -webkit-tap-highlight-color: transparent;
+}
