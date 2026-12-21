@@ -185,8 +185,6 @@ export default function Home() {
 
       setYoutubePlaylist(null);
 
-      setVideo(null);
-
       const videoUrl = `https://www.youtube.com/watch?v=${requestedVideoId}`;
 
       const resumePosition = await getResumePosition(requestedVideoId);
@@ -504,7 +502,9 @@ export default function Home() {
   // AUTOMATIC NEXT VIDEO
   // ==========================================
 
-  const handleVideoEnd = () => {
+  const handleVideoEnd = (endedVideoId) => {
+    if (endedVideoId !== requestedVideoId) return;
+
     if (!autoplayNext || !activePlaylist || currentIndex < 0) return;
 
     if (currentIndex + 1 < activePlaylist.videos.length) {
@@ -770,7 +770,8 @@ export default function Home() {
           {/* Video Player */}
 
           <VideoPlayer
-            key={`${user?._id || "guest"}-${video.videoId}-${playerKey}`}
+            key={user?._id || "guest"}
+            reloadKey={playerKey}
             video={video}
             startAt={startAt}
             onVideoPlay={handleVideoPlay}
