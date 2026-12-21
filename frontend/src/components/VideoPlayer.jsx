@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Maximize, Minimize, Volume1, Volume2, VolumeX } from "lucide-react";
 
 import useWakeLock from "../hooks/useWakeLock";
 import usePlayerPreferences from "../hooks/usePlayerPreferences";
@@ -35,7 +36,6 @@ function loadYouTubeAPI() {
     });
   return apiPromise;
 }
-import { Maximize, Minimize } from "lucide-react";
 
 // Keep these props stable so react-youtube does not recreate the iframe.
 const OPTS = {
@@ -43,6 +43,8 @@ const OPTS = {
   height: "100%",
   playerVars: { autoplay: 0, playsinline: 1, rel: 0 },
 };
+
+const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 
 export default function VideoPlayer({
   video,
@@ -63,50 +65,32 @@ export default function VideoPlayer({
   const [ready, setReady] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [notice, setNotice] = useState("");
+  const [isPlaying, setIsPlaying] = useState(false);
   const videoId = video?.videoId;
+
+  const { preferences, updatePreference } = usePlayerPreferences();
+  useWakeLock(isPlaying && preferences.keepScreenAwake);
+
   const stop = () => {
     clearInterval(timer.current);
     timer.current = null;
   };
-  const [isPlaying, setIsPlaying] = useState(false);
 
-    const {
-        preferences,
-        updatePreference
-    } = usePlayerPreferences();
-      useWakeLock(
-    isPlaying && preferences.keepScreenAwake
-);
-const restorePreferences = (target) => {
+  const restorePreferences = (target) => {
     try {
-        target.setVolume(preferences.volume);
+      target.setVolume(preferences.volume);
+      if (preferences.muted) target.mute();
+      else target.unMute();
 
-        if (preferences.muted) {
-            target.mute();
-        } else {
-            target.unMute();
-        }
-
-        const availableRates =
-            target.getAvailablePlaybackRates();
-
-        if (
-            availableRates.includes(
-                preferences.playbackRate
-            )
-        ) {
-            target.setPlaybackRate(
-                preferences.playbackRate
-            );
-        }
-
+      const availableRates = target.getAvailablePlaybackRates();
+      if (availableRates.includes(preferences.playbackRate)) {
+        target.setPlaybackRate(preferences.playbackRate);
+      }
     } catch (error) {
-        console.warn(
-            "Unable to restore player preferences",
-            error
-        );
+      console.warn("Unable to restore player preferences", error);
     }
-};
+  };
+
   function snapshot(s, ended = false) {
     if (!s || !player.current) return;
     try {
@@ -238,69 +222,47 @@ const restorePreferences = (target) => {
     }
   }
 
-events.current = {
-
-    onReady: e => {
-        player.current = e.target;
-
-        restorePreferences(e.target);
-
-        setReady(true);
+  events.current = {
+    onReady: (e) => {
+      player.current = e.target;
+      restorePreferences(e.target);
+      setReady(true);
     },
 
-    onStateChange: e => {
-        const state = e.data;
+    onStateChange: (e) => {
+      const state = e.data;
+      setIsPlaying(state === 1 || state === 3);
 
-        setIsPlaying(state === 1 || state === 3);
-
-        if (state === 1) {
-            const target = e.target;
-
-            const availableRates =
-                target.getAvailablePlaybackRates();
-
-            if (
-                availableRates.includes(
-                    preferences.playbackRate
-                ) &&
-                target.getPlaybackRate() !==
-                    preferences.playbackRate
-            ) {
-                target.setPlaybackRate(
-                    preferences.playbackRate
-                );
-            }
-
-            handlePlay(e);
+      if (state === 1) {
+        const target = e.target;
+        const availableRates = target.getAvailablePlaybackRates();
+        if (
+          availableRates.includes(preferences.playbackRate) &&
+          target.getPlaybackRate() !== preferences.playbackRate
+        ) {
+          target.setPlaybackRate(preferences.playbackRate);
         }
+        handlePlay(e);
+      }
 
-        if (state === 2) {
-            stop();
-
-            if (!session.current?.ended) {
-                snapshot(session.current);
-            }
-        }
-
-        if (state === 0) {
-            handleEnd(e);
-        }
-    },
-
-    onPlaybackRateChange: e => {
-        updatePreference("playbackRate", e.data);
-    },
-
-    onError: e => {
+      if (state === 2) {
         stop();
+        if (!session.current?.ended) snapshot(session.current);
+      }
 
-        setIsPlaying(false);
+      if (state === 0) handleEnd(e);
+    },
 
-        setNotice(
-            `YouTube playback error (${e.data})`
-        );
-    }
-};
+    onPlaybackRateChange: (e) => {
+      updatePreference("playbackRate", e.data);
+    },
+
+    onError: (e) => {
+      stop();
+      setIsPlaying(false);
+      setNotice(`YouTube playback error (${e.data})`);
+    },
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -314,12 +276,14 @@ events.current = {
         instance = new YT.Player(mount, {
           ...OPTS,
           events: Object.fromEntries(
-            ["onReady", "onStateChange", "onError"].map((name) => [
-              name,
-              (event) => {
-                if (!cancelled) events.current[name]?.(event);
-              },
-            ]),
+            ["onReady", "onStateChange", "onPlaybackRateChange", "onError"].map(
+              (name) => [
+                name,
+                (event) => {
+                  if (!cancelled) events.current[name]?.(event);
+                },
+              ],
+            ),
           ),
         });
       })
@@ -340,120 +304,150 @@ events.current = {
     };
   }, []);
 
+  const changeRate = (rate) => {
+    player.current?.setPlaybackRate(rate);
+    updatePreference("playbackRate", rate);
+  };
+
+  const changeVolume = (volume) => {
+    player.current?.setVolume(volume);
+    updatePreference("volume", volume);
+    if (volume > 0 && preferences.muted) {
+      player.current?.unMute();
+      updatePreference("muted", false);
+    }
+  };
+
+  const toggleMute = () => {
+    const muted = !preferences.muted;
+    if (muted) player.current?.mute();
+    else player.current?.unMute();
+    updatePreference("muted", muted);
+  };
+
+  const silent = preferences.muted || preferences.volume === 0;
+  const VolumeIcon = silent
+    ? VolumeX
+    : preferences.volume < 50
+      ? Volume1
+      : Volume2;
+
   return (
     <div
       ref={container}
-      className={`w-full min-w-0 ${fullscreen ? "h-full bg-black flex flex-col justify-center" : ""}`}
+      className={`w-full min-w-0 ${
+        fullscreen ? "relative flex h-full flex-col justify-center bg-black" : ""
+      }`}
     >
+      {/* Video */}
       <div
         className={
           fullscreen
-            ? "flex-1 min-h-0 w-full"
-            : "w-full aspect-video bg-black rounded-xl overflow-hidden"
+            ? "min-h-0 w-full flex-1"
+            : "aspect-video w-full overflow-hidden bg-black shadow-lg shadow-black/40 sm:rounded-2xl"
         }
       >
         <div
           ref={host}
-          className="w-full h-full [&>iframe]:w-full [&>iframe]:h-full"
+          className="h-full w-full [&>iframe]:h-full [&>iframe]:w-full"
         />
       </div>
-      <div className="flex items-center justify-end gap-3 p-2 bg-neutral-950 text-white">
-        {notice && (
-          <p role="status" className="flex-1 text-xs text-neutral-400">
-            {notice}
-          </p>
-        )}
+
+      {/* Fullscreen: only a small floating exit button */}
+      {fullscreen && (
         <button
           type="button"
           onClick={toggleFullscreen}
-          className="flex items-center gap-2 rounded-lg bg-neutral-800 px-3 py-2 text-sm"
+          aria-label="Exit fullscreen"
+          className="absolute right-3 top-3 flex h-10 w-10 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur active:scale-95"
         >
-          {fullscreen ? <Minimize size={17} /> : <Maximize size={17} />}
-          {fullscreen ? "Exit fullscreen" : "FocusTube fullscreen"}
+          <Minimize size={18} />
         </button>
-        <div className="flex flex-wrap items-center gap-4
-                p-3 mt-3 bg-neutral-900
-                border border-neutral-800 rounded-xl">
+      )}
 
-    {/* Playback Speed */}
+      {/* Controls */}
+      {!fullscreen && (
+        <div className="mt-3 space-y-3 rounded-2xl border border-neutral-800 bg-neutral-900/80 p-3 text-white backdrop-blur sm:p-4">
+          {notice && (
+            <p
+              role="status"
+              className="rounded-lg bg-neutral-800/70 px-3 py-2 text-xs text-neutral-300"
+            >
+              {notice}
+            </p>
+          )}
 
-    <div className="flex items-center gap-2">
+          {/* Speed */}
+          <div>
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-xs font-medium uppercase tracking-wide text-neutral-400">
+                Speed
+              </span>
+              <span className="text-xs font-semibold text-red-400">
+                {preferences.playbackRate}x
+              </span>
+            </div>
+            <div
+              className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1
+                         [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            >
+              {SPEEDS.map((rate) => {
+                const active = preferences.playbackRate === rate;
+                return (
+                  <button
+                    key={rate}
+                    type="button"
+                    onClick={() => changeRate(rate)}
+                    className={`h-9 shrink-0 rounded-full px-4 text-sm font-medium transition active:scale-95 ${
+                      active
+                        ? "bg-red-600 text-white shadow shadow-red-900/50"
+                        : "bg-neutral-800 text-neutral-300 hover:bg-neutral-700"
+                    }`}
+                  >
+                    {rate}x
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
-        <span className="text-xs text-neutral-400">
-            Speed
-        </span>
+          {/* Volume + fullscreen */}
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={toggleMute}
+              aria-label={silent ? "Unmute" : "Mute"}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-neutral-800 transition hover:bg-neutral-700 active:scale-95"
+            >
+              <VolumeIcon size={18} />
+            </button>
 
-        <select
-            value={preferences.playbackRate}
-            onChange={e => {
-                const rate = Number(e.target.value);
+            <input
+              type="range"
+              min="0"
+              max="100"
+              value={preferences.muted ? 0 : preferences.volume}
+              onChange={(e) => changeVolume(Number(e.target.value))}
+              aria-label="Volume"
+              className="h-2 min-w-0 flex-1 cursor-pointer accent-red-600"
+            />
 
-                player.current?.setPlaybackRate(rate);
-            }}
-            className="bg-neutral-800 rounded-lg
-                       px-3 py-2 text-sm"
-        >
-            {[0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
-                .map(rate => (
-                    <option key={rate} value={rate}>
-                        {rate}x
-                    </option>
-                ))}
-        </select>
+            <span className="w-9 shrink-0 text-right text-xs tabular-nums text-neutral-400">
+              {preferences.muted ? 0 : preferences.volume}%
+            </span>
 
-    </div>
-
-    {/* Volume */}
-
-    <div className="flex items-center gap-3">
-
-        <span className="text-xs text-neutral-400">
-            Volume
-        </span>
-
-        <input
-            type="range"
-            min="0"
-            max="100"
-            value={preferences.volume}
-            onChange={e => {
-                const volume = Number(e.target.value);
-
-                player.current?.setVolume(volume);
-
-                updatePreference("volume", volume);
-            }}
-            className="w-24 accent-red-600"
-        />
-
-        <span className="text-xs">
-            {preferences.volume}%
-        </span>
-
-    </div>
-
-    {/* Mute Button */}
-
-    <button
-        onClick={() => {
-            const muted = !preferences.muted;
-
-            if (muted) {
-                player.current?.mute();
-            } else {
-                player.current?.unMute();
-            }
-
-            updatePreference("muted", muted);
-        }}
-        className="px-3 py-2 bg-neutral-800
-                   rounded-lg text-xs"
-    >
-        {preferences.muted ? "Unmute" : "Mute"}
-    </button>
-
-</div>
-      </div>
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              aria-label="Fullscreen"
+              className="flex h-10 shrink-0 items-center justify-center gap-2 rounded-full bg-neutral-800 px-3 text-sm transition hover:bg-neutral-700 active:scale-95 sm:px-4"
+            >
+              <Maximize size={17} />
+              <span className="hidden sm:inline">Fullscreen</span>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
